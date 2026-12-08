@@ -1,0 +1,9 @@
+{
+  "appId": "com.sibansos.petugas",
+  "appName": "SiBansos Petugas",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true
+  }
+}
