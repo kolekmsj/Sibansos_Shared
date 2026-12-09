@@ -91,13 +91,6 @@
               <p id="nikHint" class="text-[11px] text-slate-500 mt-1">0/16 digit</p>
             </div>
 
-            <div>
-              <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Nomor KK (16 Digit) <span class="text-rose-500">*</span></label>
-              <input type="text" id="noKk" maxlength="16" inputmode="numeric" required placeholder="16 digit Nomor KK"
-                oninput="this.value = this.value.replace(/[^0-9]/g, '')"
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-emerald-500 outline-none text-sm font-mono" />
-            </div>
-
             <div class="md:col-span-2">
               <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Nama Lengkap Sesuai KTP <span class="text-rose-500">*</span></label>
               <input type="text" id="nama" required placeholder="Masukkan nama lengkap penerima"
@@ -196,6 +189,20 @@
                 <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Nomor Rekening / Akun</label>
                 <input type="text" id="noRekening" placeholder="Nomor rekening atau e-wallet" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono" />
               </div>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Status Penyaluran</label>
+              <select id="statusSalur" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none text-sm bg-white">
+                <option value="BELUM">Belum Disalurkan</option>
+                <option value="SUDAH">Sudah Disalurkan</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Catatan / Keterangan</label>
+              <input type="text" id="catatan" placeholder="Opsional: nama petugas, paket, dll." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 outline-none text-sm" />
             </div>
           </div>
 
@@ -337,7 +344,7 @@
           <div class="md:col-span-2">
             <label class="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-emerald-400 rounded-xl cursor-pointer bg-emerald-50/50 hover:bg-emerald-50 px-4 text-center">
               <span class="text-sm font-bold text-emerald-800">Klik Pilih File Excel (.xlsx, .xls, .csv)</span>
-              <span class="text-[11px] text-slate-500 mt-1">NIK, No_KK, Nama_Lengkap, TTL, Jenis_Kelamin, No_HP, Alamat, RT_RW, Kelurahan, Kecamatan, Kota, Kategori_Bantuan, Nominal, Metode_Penyaluran, Nama_Bank, No_Rekening</span>
+              <span class="text-[11px] text-slate-500 mt-1">NIK, Nama_Lengkap, TTL, Jenis_Kelamin, No_HP, Alamat, RT_RW, Kelurahan, Kecamatan, Kota, Kategori_Bantuan, Nominal, Metode_Penyaluran, Nama_Bank, No_Rekening, Status, Catatan</span>
               <input type="file" id="excelImportInput" accept=".xlsx,.xls,.csv" onchange="handleExcelImport(event)" class="hidden" />
             </label>
           </div>
@@ -418,92 +425,201 @@
     let serverCfg = JSON.parse(localStorage.getItem(CFG_KEY) || '{"url":"","key":"SIBANSOS2026","autoSync":true}');
     let currentPhotoBase64 = '';
     let isSyncing = false;
+    let syncAgain = false;
+    const META_KEY = STORAGE_KEY + '_meta';
+    let syncMeta = { since: 0, offset: 0, pendingDeletes: [], syncCount: 0 };
+    try { syncMeta = Object.assign(syncMeta, JSON.parse(localStorage.getItem(META_KEY) || '{}')); } catch (e) {}
+    if (!Array.isArray(syncMeta.pendingDeletes)) syncMeta.pendingDeletes = [];
+    let lastSyncError = '';
 
     document.getElementById('serverUrlInput').value = serverCfg.url || '';
     document.getElementById('serverKeyInput').value = serverCfg.key || 'SIBANSOS2026';
     document.getElementById('autoSyncCheck').checked = serverCfg.autoSync !== false;
     updateServerStatusUI();
 
-    function updateServerStatusUI(statusMsg) {
+    function updateServerStatusUI(statusMsg, isError) {
       const badge = document.getElementById('serverStatusBadge');
       const dot = document.getElementById('syncDot');
-      if (serverCfg.url) {
-        badge.textContent = 'Server Terhubung';
-        badge.className = 'px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800';
-        dot.className = 'w-2 h-2 rounded-full bg-emerald-300';
-      } else {
+      if (!serverCfg.url) {
         badge.textContent = 'Mode Lokal (Server Belum Diatur)';
         badge.className = 'px-2 py-0.5 rounded-full font-bold bg-amber-100 text-amber-800';
         dot.className = 'w-2 h-2 rounded-full bg-amber-300';
+      } else if (isError || (isError === undefined && lastSyncError)) {
+        badge.textContent = 'Server Gagal Dihubungi';
+        badge.className = 'px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800';
+        dot.className = 'w-2 h-2 rounded-full bg-rose-400';
+      } else {
+        badge.textContent = 'Server Terhubung';
+        badge.className = 'px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-800';
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-300';
       }
-      if (statusMsg) {
-        document.getElementById('lastSyncText').textContent = statusMsg;
-      }
+      const pending = pendingCount();
+      const extra = pending > 0 && serverCfg.url ? ` • menunggu kirim: ${pending}` : '';
+      if (statusMsg) document.getElementById('lastSyncText').textContent = statusMsg + extra;
+    }
+
+    function pendingCount() {
+      return recipients.filter(r => r._dirty).length + (syncMeta.pendingDeletes || []).length;
+    }
+
+    // Jam server dipakai sebagai acuan agar HP dengan jam salah tidak "menang" atau "kalah" secara keliru.
+    function nowTs() { return Date.now() + (Number(syncMeta.offset) || 0); }
+    function nowLabel() { return new Date().toLocaleString('id-ID'); }
+    function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(syncMeta)); } catch (e) {} }
+    function touch(r) { r.updatedAt = nowTs(); r.syncedFrom = APP_SOURCE; r._dirty = true; return r; }
+    function queueDelete(nik) {
+      if (!nik) return;
+      syncMeta.pendingDeletes = (syncMeta.pendingDeletes || []).filter(d => d.nik !== nik);
+      syncMeta.pendingDeletes.push({ nik, at: nowTs() });
+      saveMeta();
+    }
+    function esc(v) {
+      return String(v == null ? '' : v).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     }
 
     function saveServerConfig() {
-      const url = document.getElementById('serverUrlInput').value.trim().replace(/\/+$/, '');
+      let url = document.getElementById('serverUrlInput').value.trim().replace(/\/+$/, '');
+      if (url && !/^https?:\/\//i.test(url)) url = 'https://' + url;
       const key = document.getElementById('serverKeyInput').value.trim() || 'SIBANSOS2026';
       const autoSync = document.getElementById('autoSyncCheck').checked;
+      const urlChanged = url !== (serverCfg.url || '');
       serverCfg = { url, key, autoSync };
       localStorage.setItem(CFG_KEY, JSON.stringify(serverCfg));
+      document.getElementById('serverUrlInput').value = url;
+      if (urlChanged) {
+        // Server baru: tarik penuh dan kirim ulang seluruh data lokal.
+        syncMeta.since = 0; syncMeta.syncCount = 0;
+        recipients.forEach(r => { r._dirty = true; });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(recipients));
+        saveMeta();
+      }
+      lastSyncError = '';
       updateServerStatusUI('Konfigurasi tersimpan');
-      if (url) syncNow(false);
+      if (url) syncNow(false, true);
     }
 
-    async function syncNow(silent = false) {
-      if (!serverCfg.url || isSyncing) {
-        if (!silent && !serverCfg.url) {
+    async function syncNow(silent = false, forceFull = false) {
+      if (!serverCfg.url) {
+        if (!silent) {
           showToast('Isi URL Server terlebih dahulu di tab Excel & Server');
           switchTab('report');
         }
         return;
       }
+      if (isSyncing) { syncAgain = true; return; }
       isSyncing = true;
       const lbl = document.getElementById('syncBtnLabel');
       lbl.textContent = 'Syncing...';
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30000);
 
       try {
+        // Sinkron manual / tiap 15 kali / pertama kali = tarik penuh. Selain itu hanya selisih (hemat kuota).
+        const full = forceFull || !silent || !syncMeta.since || (syncMeta.syncCount % 15 === 0);
+        const dirty = recipients.filter(r => r._dirty);
+        const sentDeletes = (syncMeta.pendingDeletes || []).slice();
+
         const res = await fetch(`${serverCfg.url}/api/sync`, {
           method: 'POST',
+          signal: ctrl.signal,
           headers: {
             'Content-Type': 'application/json',
             'X-API-Key': serverCfg.key || 'SIBANSOS2026'
           },
           body: JSON.stringify({
             source: APP_SOURCE,
-            records: recipients
+            since: full ? 0 : syncMeta.since,
+            records: dirty,
+            deleted: sentDeletes
           })
         });
-        const json = await res.json();
-        if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal sinkronisasi');
+        let json = {};
+        try { json = await res.json(); } catch (e) { throw new Error('Server tidak mengembalikan JSON (HTTP ' + res.status + ')'); }
+        if (!res.ok || !json.ok) throw new Error(json.error || ('Gagal sinkronisasi (HTTP ' + res.status + ')'));
 
-        if (Array.isArray(json.data)) {
-          recipients = json.data;
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(recipients));
+        if (typeof json.serverTime === 'number') syncMeta.offset = json.serverTime - Date.now();
+        const changed = applyServerData(json, json.full !== false);
+        syncMeta.pendingDeletes = (syncMeta.pendingDeletes || []).filter(d => !sentDeletes.some(s => s.nik === d.nik && s.at === d.at));
+        syncMeta.since = Math.max(0, (json.serverTime || Date.now()) - 60000);
+        syncMeta.syncCount = (syncMeta.syncCount || 0) + 1;
+        saveMeta();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(recipients));
+
+        lastSyncError = '';
+        if (changed || !silent || dirty.length) {
           updateBadges();
           renderList();
           renderReport();
         }
-        const nowStr = 'Tersinkron: ' + new Date().toLocaleTimeString('id-ID');
-        updateServerStatusUI(nowStr);
+        updateServerStatusUI('Tersinkron: ' + new Date().toLocaleTimeString('id-ID'));
         if (!silent) showToast(`Sinkronisasi berhasil (${recipients.length} total data)`);
       } catch (err) {
-        updateServerStatusUI('Gagal terhubung ke server');
-        if (!silent) showToast('Gagal sync: ' + err.message);
+        const msg = err.name === 'AbortError' ? 'Waktu habis (server lambat / sinyal lemah)' : err.message;
+        lastSyncError = msg;
+        updateServerStatusUI('Gagal terhubung ke server: ' + msg, true);
+        if (!silent) showToast('Gagal sync: ' + msg);
       } finally {
+        clearTimeout(timer);
         isSyncing = false;
         lbl.textContent = 'Sync Server';
+        if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(true), 400); }
       }
     }
 
-    setInterval(() => {
-      if (serverCfg.url && serverCfg.autoSync !== false) {
-        syncNow(true);
-      }
-    }, 20000);
+    // Gabungkan data server ke data lokal. Perubahan lokal yang belum terkirim (_dirty) dan lebih baru tidak ditimpa.
+    function applyServerData(json, full) {
+      const serverList = Array.isArray(json.data) ? json.data : [];
+      const tombs = Array.isArray(json.deleted) ? json.deleted : [];
+      const tombMap = new Map(tombs.map(d => [String(d.nik), Number(d.at) || 0]));
+      const arr = recipients.slice();
+      const idx = new Map(arr.map((r, i) => [r.nik, i]));
+      const additions = [];
+      let changed = false;
 
-    const canvas = document.getElementById('sigCanvas');
+      for (const s of serverList) {
+        const nik = String(s.nik || '');
+        if (!nik) continue;
+        const sT = Number(s.updatedAt || 0);
+        if (tombMap.has(nik) && sT <= tombMap.get(nik)) continue;
+        if (idx.has(nik)) {
+          const i = idx.get(nik);
+          const l = arr[i];
+          if (l._dirty && Number(l.updatedAt || 0) > sT) continue;
+          if (Number(l.updatedAt || 0) !== sT || l._dirty || l.status !== s.status) changed = true;
+          arr[i] = Object.assign({}, s);
+        } else {
+          additions.push(Object.assign({}, s));
+          changed = true;
+        }
+      }
+
+      let result = additions.concat(arr);
+
+      // Hapus yang sudah dihapus di tempat lain (kecuali ada perubahan lokal yang lebih baru)
+      const before = result.length;
+      result = result.filter(r => {
+        if (!tombMap.has(r.nik)) return true;
+        return Number(r.updatedAt || 0) > tombMap.get(r.nik);
+      });
+      if (result.length !== before) changed = true;
+
+      // Penyembuhan: data lokal yang tidak ada di server (mis. dibuat saat offline) dikirim ulang
+      if (full) {
+        const serverNiks = new Set(serverList.map(s => String(s.nik)));
+        result.forEach(r => { if (!serverNiks.has(r.nik) && !r._dirty) r._dirty = true; });
+      }
+
+      recipients = result;
+      return changed;
+    }
+
+    setInterval(() => {
+      if (serverCfg.url && serverCfg.autoSync !== false && !document.hidden) syncNow(true);
+    }, 20000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && serverCfg.url) syncNow(true); });
+    window.addEventListener('online', () => { if (serverCfg.url) syncNow(true); });
+
+        const canvas = document.getElementById('sigCanvas');
     const ctx = canvas.getContext('2d');
     let drawing = false;
     let hasSignature = false;
@@ -564,8 +680,10 @@
 
     function saveStorageAndSync() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(recipients));
+      saveMeta();
       updateBadges();
       if (serverCfg.url) syncNow(true);
+      else updateServerStatusUI('Disimpan di HP (server belum diatur)');
     }
 
     function updateBadges() {
@@ -626,10 +744,9 @@
       e.preventDefault();
       const editId = document.getElementById('editId').value;
       const nik = document.getElementById('nik').value.trim();
-      const noKk = document.getElementById('noKk').value.trim();
 
-      if (nik.length !== 16 || noKk.length !== 16) {
-        alert('NIK dan Nomor KK wajib tepat 16 digit angka.');
+      if (nik.length !== 16) {
+        alert('NIK wajib tepat 16 digit angka.');
         return;
       }
       const duplicate = recipients.find(r => r.nik === nik && r.id !== editId);
@@ -639,10 +756,14 @@
       }
 
       const existing = editId ? recipients.find(r => r.id === editId) : null;
+      const statusPilih = document.getElementById('statusSalur').value === 'SUDAH' ? 'SUDAH' : 'BELUM';
+      let waktuSalur = '';
+      if (statusPilih === 'SUDAH') {
+        waktuSalur = (existing && existing.status === 'SUDAH' && existing.waktuSalur) ? existing.waktuSalur : nowLabel();
+      }
       const dataObj = {
         id: editId || 'SB-' + Date.now(),
         nik,
-        noKk,
         nama: document.getElementById('nama').value.trim(),
         ttl: document.getElementById('ttl').value.trim(),
         gender: document.getElementById('gender').value,
@@ -659,18 +780,20 @@
         metode: document.getElementById('metode').value,
         namaBank: document.getElementById('namaBank').value.trim(),
         noRekening: document.getElementById('noRekening').value.trim(),
+        catatan: document.getElementById('catatan').value.trim(),
         foto: currentPhotoBase64,
-        ttd: hasSignature ? canvas.toDataURL('image/png') : (existing ? existing.ttd : ''),
-        status: existing ? existing.status : 'BELUM',
-        waktuSalur: existing ? existing.waktuSalur : '',
-        createdAt: existing ? existing.createdAt : new Date().toLocaleString('id-ID'),
-        updatedAt: Date.now(),
-        syncedFrom: APP_SOURCE
+        ttd: hasSignature ? canvas.toDataURL('image/png') : (existing ? (existing.ttd || '') : ''),
+        status: statusPilih,
+        waktuSalur,
+        createdAt: existing ? existing.createdAt : nowLabel()
       };
+      touch(dataObj);
 
       if (editId) {
         const idx = recipients.findIndex(r => r.id === editId);
-        recipients[idx] = dataObj;
+        // NIK diubah: data lama dengan NIK sebelumnya dihapus dari server agar tidak dobel
+        if (idx !== -1 && recipients[idx].nik && recipients[idx].nik !== nik) queueDelete(recipients[idx].nik);
+        if (idx !== -1) recipients[idx] = dataObj; else recipients.unshift(dataObj);
         showToast('Data diperbarui & dikirim ke server');
       } else {
         recipients.unshift(dataObj);
@@ -682,7 +805,7 @@
       switchTab('list');
     }
 
-    function resetForm() {
+        function resetForm() {
       document.getElementById('bansosForm').reset();
       document.getElementById('editId').value = '';
       document.getElementById('formTitle').textContent = DEFAULT_FORM_TITLE;
@@ -701,7 +824,6 @@
       document.getElementById('formTitle').textContent = 'Edit Data: ' + r.nama;
       document.getElementById('btnCancelEdit').classList.remove('hidden');
       document.getElementById('nik').value = r.nik;
-      document.getElementById('noKk').value = r.noKk;
       document.getElementById('nama').value = r.nama;
       document.getElementById('ttl').value = r.ttl || '';
       document.getElementById('gender').value = r.gender || 'Laki-laki';
@@ -718,6 +840,8 @@
       document.getElementById('metode').value = r.metode || 'Tunai Langsung';
       document.getElementById('namaBank').value = r.namaBank || '';
       document.getElementById('noRekening').value = r.noRekening || '';
+      document.getElementById('catatan').value = r.catatan || '';
+      document.getElementById('statusSalur').value = r.status === 'SUDAH' ? 'SUDAH' : 'BELUM';
       toggleRekeningFields();
       checkNikLive();
       if (r.foto) {
@@ -729,45 +853,34 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    async function deleteRecipient(id) {
+    function deleteRecipient(id) {
       const target = recipients.find(r => r.id === id);
-      if (!target || !confirm('Hapus data penerima ini?')) return;
+      if (!target || !confirm('Hapus data penerima ini? (akan terhapus juga di server, Rekap & semua petugas)')) return;
       recipients = recipients.filter(r => r.id !== id);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(recipients));
-      updateBadges();
+      if (target.nik) queueDelete(target.nik);
+      saveStorageAndSync();
       renderList();
-      if (serverCfg.url && target.nik) {
-        try {
-          await fetch(`${serverCfg.url}/api/recipients/${target.nik}`, {
-            method: 'DELETE',
-            headers: { 'X-API-Key': serverCfg.key || 'SIBANSOS2026' }
-          });
-        } catch {}
-      }
       showToast('Data dihapus');
     }
 
-    function toggleDisburse(id) {
+        function toggleDisburse(id) {
       const idx = recipients.findIndex(r => r.id === id);
       if (idx === -1) return;
       if (recipients[idx].status === 'SUDAH') {
         recipients[idx].status = 'BELUM';
         recipients[idx].waktuSalur = '';
-        recipients[idx].forceStatus = true;
         showToast('Status dikembalikan ke Belum Disalurkan');
       } else {
         recipients[idx].status = 'SUDAH';
-        recipients[idx].waktuSalur = new Date().toLocaleString('id-ID');
-        recipients[idx].forceStatus = false;
+        recipients[idx].waktuSalur = nowLabel();
         showToast('Dana ditandai SUDAH DISALURKAN & dikirim ke server');
       }
-      recipients[idx].updatedAt = Date.now();
-      recipients[idx].syncedFrom = APP_SOURCE;
+      touch(recipients[idx]);
       saveStorageAndSync();
       renderList();
     }
 
-    function formatRupiah(num) {
+        function formatRupiah(num) {
       return 'Rp ' + Number(num || 0).toLocaleString('id-ID');
     }
 
@@ -786,14 +899,14 @@
       if (!r) return;
       document.getElementById('receiptBody').innerHTML = `
         <div class="grid grid-cols-2 gap-y-1.5 border-b border-slate-200 pb-3">
-          <span class="text-slate-500">ID Registrasi:</span><span class="font-mono font-bold">${r.id}</span>
-          <span class="text-slate-500">Nama Penerima:</span><span class="font-bold">${r.nama}</span>
-          <span class="text-slate-500">NIK / No. KK:</span><span class="font-mono">${r.nik} / ${r.noKk}</span>
-          <span class="text-slate-500">Alamat:</span><span>${r.alamat}, RT/RW ${r.rtrw || '-'}, ${r.kelurahan || ''} ${r.kecamatan || ''}</span>
-          <span class="text-slate-500">Kategori Bantuan:</span><span class="font-semibold">${r.kategori}</span>
+          <span class="text-slate-500">ID Registrasi:</span><span class="font-mono font-bold">${esc(r.id)}</span>
+          <span class="text-slate-500">Nama Penerima:</span><span class="font-bold">${esc(r.nama)}</span>
+          <span class="text-slate-500">NIK:</span><span class="font-mono">${esc(r.nik)}</span>
+          <span class="text-slate-500">Alamat:</span><span>${esc(r.alamat)}, RT/RW ${esc(r.rtrw || '-')}, ${esc(r.kelurahan || '')} ${esc(r.kecamatan || '')}</span>
+          <span class="text-slate-500">Kategori Bantuan:</span><span class="font-semibold">${esc(r.kategori)}</span>
           <span class="text-slate-500">Nominal Bantuan:</span><span class="font-extrabold text-emerald-700 text-sm">${formatRupiah(r.nominal)}</span>
-          <span class="text-slate-500">Metode Penyaluran:</span><span>${r.metode} ${r.namaBank ? '(' + r.namaBank + ' ' + r.noRekening + ')' : ''}</span>
-          <span class="text-slate-500">Status Penyaluran:</span><span class="font-bold">${r.status === 'SUDAH' ? 'SUDAH DISALURKAN (' + r.waktuSalur + ')' : 'BELUM DISALURKAN'}</span>
+          <span class="text-slate-500">Metode Penyaluran:</span><span>${esc(r.metode)} ${r.namaBank ? '(' + esc(r.namaBank) + ' ' + esc(r.noRekening) + ')' : ''}</span>
+          <span class="text-slate-500">Status Penyaluran:</span><span class="font-bold">${r.status === 'SUDAH' ? 'SUDAH DISALURKAN (' + esc(r.waktuSalur) + ')' : 'BELUM DISALURKAN'}</span>
         </div>
         <div class="grid grid-cols-2 gap-4 pt-2 items-center">
           <div>
@@ -803,7 +916,7 @@
           <div class="text-center">
             <p class="text-[10px] text-slate-400 uppercase mb-1">Tanda Tangan Penerima:</p>
             ${r.ttd ? `<img src="${r.ttd}" class="h-20 mx-auto object-contain" />` : `<div class="h-20 flex items-center justify-center text-slate-400 text-[10px]">(Belum tanda tangan)</div>`}
-            <p class="font-bold text-slate-800 border-t border-slate-300 pt-1 mt-1">${r.nama}</p>
+            <p class="font-bold text-slate-800 border-t border-slate-300 pt-1 mt-1">${esc(r.nama)}</p>
           </div>
         </div>
       `;
@@ -839,19 +952,21 @@
               }
               <div>
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <h4 class="font-bold text-slate-900 text-sm md:text-base">${r.nama}</h4>
+                  <h4 class="font-bold text-slate-900 text-sm md:text-base">${esc(r.nama)}</h4>
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${r.status === 'SUDAH' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
                     ${r.status === 'SUDAH' ? '✓ Sudah Disalurkan' : '⏳ Belum Disalurkan'}
                   </span>
-                  ${r.syncedFrom ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">via ${r.syncedFrom}</span>` : ''}
+                  ${r.syncedFrom ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">via ${esc(r.syncedFrom)}</span>` : ''}
                 </div>
-                <p class="text-xs font-mono text-slate-500 mt-0.5">NIK: ${r.nik} • KK: ${r.noKk}</p>
-                <p class="text-xs text-slate-600 mt-0.5">${r.alamat} ${r.rtrw ? 'RT/RW ' + r.rtrw : ''} ${r.kelurahan ? ', ' + r.kelurahan : ''}</p>
+                <p class="text-xs font-mono text-slate-500 mt-0.5">NIK: ${esc(r.nik)}</p>
+                <p class="text-xs text-slate-600 mt-0.5">${esc(r.alamat)} ${r.rtrw ? 'RT/RW ' + esc(r.rtrw) : ''} ${r.kelurahan ? ', ' + esc(r.kelurahan) : ''}</p>
                 <div class="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
-                  <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">${r.kategori}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">${esc(r.kategori)}</span>
                   <span class="font-extrabold text-emerald-700">${formatRupiah(r.nominal)}</span>
-                  <span class="text-slate-400">(${r.metode})</span>
+                  <span class="text-slate-400">(${esc(r.metode)})</span>
                 </div>
+                ${r.status === 'SUDAH' && r.waktuSalur ? `<p class="text-[11px] text-emerald-700 mt-1 font-medium">✓ Disalurkan: ${esc(r.waktuSalur)}</p>` : ''}
+                ${r.catatan ? `<p class="text-[11px] text-slate-500 italic mt-0.5">Ket: ${esc(r.catatan)}</p>` : ''}
               </div>
             </div>
 
@@ -872,13 +987,14 @@
     }
 
     function downloadExcelTemplate() {
+      if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Hubungkan HP ke internet lalu buka ulang aplikasi.'); return; }
       const sampleRows = [{
-        "NIK": "3578011205800001", "No_KK": "3578010101100001", "Nama_Lengkap": "Siti Aminah",
+        "NIK": "3578011205800001", "Nama_Lengkap": "Siti Aminah",
         "Tempat_Tanggal_Lahir": "Surabaya, 12-05-1980", "Jenis_Kelamin": "Perempuan", "No_HP": "081234567890",
         "Pekerjaan": "Pedagang Kecil", "Tanggungan": 3, "Alamat": "Jl. Wonokromo No. 45", "RT_RW": "003/004",
         "Kelurahan": "Wonokromo", "Kecamatan": "Wonokromo", "Kota": "Surabaya",
         "Kategori_Bantuan": "BLT Tunai", "Nominal": 600000, "Metode_Penyaluran": "Tunai Langsung",
-        "Nama_Bank": "", "No_Rekening": "", "Status": "BELUM"
+        "Nama_Bank": "", "No_Rekening": "", "Status": "BELUM", "Catatan": ""
       }];
       const ws = XLSX.utils.json_to_sheet(sampleRows);
       const wb = XLSX.utils.book_new();
@@ -890,6 +1006,7 @@
     function handleExcelImport(event) {
       const file = event.target.files[0];
       if (!file) return;
+      if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Hubungkan HP ke internet lalu buka ulang aplikasi.'); return; }
       const mode = document.querySelector('input[name="importMode"]:checked').value;
       const reader = new FileReader();
       reader.onload = function(e) {
@@ -912,14 +1029,13 @@
             if (!nama && !rawNik) return;
 
             const nik = rawNik || ('0000000000000000'.slice(String(index + 1).length) + (index + 1));
-            const noKk = getCol(['nokk', 'nomorkk', 'kk']).replace(/[^0-9]/g, '') || nik;
             const nominalRaw = parseInt(getCol(['nominal', 'jumlahdana', 'jumlah']).replace(/[^0-9]/g, ''), 10) || 600000;
             const statusRaw = getCol(['status', 'statuspenyaluran']).toUpperCase();
             const isSudah = statusRaw.includes('SUDAH') || statusRaw.includes('CAIR');
 
             const record = {
               id: 'SB-IMP-' + Date.now() + '-' + index,
-              nik, noKk, nama: nama || 'Tanpa Nama',
+              nik, nama: nama || 'Tanpa Nama',
               ttl: getCol(['tempattanggallahir', 'ttl']),
               gender: getCol(['jeniskelamin', 'gender', 'jk']) || 'Laki-laki',
               noHp: getCol(['nohp', 'nomorhp', 'wa', 'whatsapp']),
@@ -935,22 +1051,29 @@
               metode: getCol(['metodepenyaluran', 'metode']) || 'Tunai Langsung',
               namaBank: getCol(['namabank', 'bank']),
               noRekening: getCol(['norekening', 'rekening']),
+              catatan: getCol(['catatan', 'keterangan']),
               foto: '', ttd: '',
               status: isSudah ? 'SUDAH' : 'BELUM',
-              waktuSalur: isSudah ? new Date().toLocaleString('id-ID') : '',
-              createdAt: new Date().toLocaleString('id-ID'),
-              updatedAt: Date.now(),
-              syncedFrom: APP_SOURCE
+              waktuSalur: isSudah ? nowLabel() : '',
+              createdAt: nowLabel()
             };
 
             const existingIdx = recipients.findIndex(r => r.nik === nik);
             if (existingIdx !== -1) {
               if (mode === 'update') {
-                record.id = recipients[existingIdx].id;
+                const ex = recipients[existingIdx];
+                record.id = ex.id;
+                record.foto = ex.foto || '';
+                record.ttd = ex.ttd || '';
+                record.createdAt = ex.createdAt || record.createdAt;
+                // Jika kolom Status tidak ada / kosong di Excel, status penyaluran lama dipertahankan
+                if (!statusRaw) { record.status = ex.status; record.waktuSalur = ex.waktuSalur || ''; }
+                touch(record);
                 recipients[existingIdx] = record;
                 updated++;
               } else { skipped++; }
             } else {
+              touch(record);
               recipients.unshift(record);
               added++;
             }
@@ -970,13 +1093,14 @@
 
     function exportToExcel() {
       if (!recipients.length) return alert("Belum ada data.");
+      if (typeof XLSX === 'undefined') { alert('Library Excel belum termuat. Hubungkan HP ke internet lalu buka ulang aplikasi.'); return; }
       const rows = recipients.map((r, idx) => ({
-        "No": idx + 1, "ID": r.id, "NIK": r.nik, "No_KK": r.noKk, "Nama_Lengkap": r.nama,
+        "No": idx + 1, "ID": r.id, "NIK": r.nik, "Nama_Lengkap": r.nama,
         "TTL": r.ttl, "Jenis_Kelamin": r.gender, "No_HP": r.noHp, "Pekerjaan": r.pekerjaan,
         "Tanggungan": r.tanggungan, "Alamat": r.alamat, "RT_RW": r.rtrw, "Kelurahan": r.kelurahan,
         "Kecamatan": r.kecamatan, "Kota": r.kota, "Kategori_Bantuan": r.kategori, "Nominal": r.nominal,
         "Metode_Penyaluran": r.metode, "Nama_Bank": r.namaBank, "No_Rekening": r.noRekening,
-        "Status": r.status, "Waktu_Penyaluran": r.waktuSalur || '-', "Sumber": r.syncedFrom || '-'
+        "Status": r.status, "Waktu_Penyaluran": r.waktuSalur || '-', "Catatan": r.catatan || '', "Sumber": r.syncedFrom || '-'
       }));
       const ws = XLSX.utils.json_to_sheet(rows);
       const wb = XLSX.utils.book_new();
@@ -985,7 +1109,7 @@
       showToast("Laporan Excel diunduh");
     }
 
-    function renderReport() {
+        function renderReport() {
       const totalOrang = recipients.length;
       const sudahList = recipients.filter(r => r.status === 'SUDAH');
       const totalDana = recipients.reduce((acc, r) => acc + Number(r.nominal || 0), 0);
@@ -997,7 +1121,8 @@
     }
 
     function backupJson() {
-      const blob = new Blob([JSON.stringify(recipients, null, 2)], { type: 'application/json' });
+      const clean = recipients.map(r => { const c = Object.assign({}, r); delete c._dirty; return c; });
+      const blob = new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `Backup_SiBansos_${new Date().toISOString().slice(0, 10)}.json`;
@@ -1012,28 +1137,30 @@
         try {
           const parsed = JSON.parse(e.target.result);
           if (!Array.isArray(parsed)) throw new Error();
-          recipients = parsed;
+          // Data hasil restore dianggap perubahan terbaru dan dikirim ke server
+          recipients = parsed.filter(r => r && r.nik).map(r => { const c = Object.assign({}, r); delete c.noKk; return touch(c); });
           saveStorageAndSync();
           renderReport();
+          renderList();
           showToast(`Memulihkan ${recipients.length} data`);
         } catch { alert('File JSON tidak valid'); }
+        event.target.value = '';
       };
       reader.readAsText(file);
     }
 
     function seedSampleData() {
-      const samples = [{
+      const samples = [touch({
         id: 'SB-SAMPLE-' + Date.now(),
-        nik: '3578014506780001', noKk: '3578010506080012', nama: 'Sri Wahyuni',
+        nik: '3578014506780001', nama: 'Sri Wahyuni',
         ttl: 'Surabaya, 05-06-1978', gender: 'Perempuan', noHp: '081234567801',
         pekerjaan: 'Penjahit', tanggungan: 3, alamat: 'Jl. Ketintang Baru IV No. 18',
         rtrw: '002/003', kelurahan: 'Ketintang', kecamatan: 'Gayungan', kota: 'Surabaya',
         kategori: 'BLT Tunai', nominal: 600000, metode: 'Tunai Langsung',
-        namaBank: '', noRekening: '', foto: '', ttd: '',
-        status: 'BELUM', waktuSalur: '', createdAt: new Date().toLocaleString('id-ID'),
-        updatedAt: Date.now(), syncedFrom: APP_SOURCE
-      }];
-      recipients = [...samples, ...recipients];
+        namaBank: '', noRekening: '', catatan: '', foto: '', ttd: '',
+        status: 'BELUM', waktuSalur: '', createdAt: nowLabel()
+      })];
+      recipients = [...samples.filter(s => !recipients.some(r => r.nik === s.nik)), ...recipients];
       saveStorageAndSync();
       renderReport();
       showToast('Data contoh ditambahkan');
@@ -1041,7 +1168,7 @@
 
     updateBadges();
     renderList();
-    if (serverCfg.url) syncNow(true);
+    if (serverCfg.url) syncNow(true, true);
   </script>
 </body>
 </html>
