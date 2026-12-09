@@ -1,4 +1,4 @@
-name: Build SiBansos Petugas APK
+name: Build Maktabah Turats APK
 
 on:
   push:
@@ -8,52 +8,86 @@ on:
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '20'
 
-      - name: Setup Java 21
+      # Capacitor 6 (AGP 8.2 / Gradle 8.2) membutuhkan Java 17
+      - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
 
-      - name: Install Dependencies
-        run: npm install
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('package.json') }}
+          restore-keys: gradle-${{ runner.os }}-
 
-      - name: Add Android Platform
+      # Hindari error 429 (Too Many Requests) dari repo.maven.apache.org
+      - name: Pakai mirror Maven Central (Google)
         run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          def swap = { repo ->
+            if (repo instanceof MavenArtifactRepository && repo.url.toString().contains('repo.maven.apache.org')) {
+              repo.url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+            }
+          }
+          allprojects {
+            buildscript.repositories.configureEach(swap)
+            repositories.configureEach(swap)
+          }
+          GRADLE
+          cat >> ~/.gradle/gradle.properties <<'PROPS'
+          org.gradle.daemon=false
+          systemProp.http.socketTimeout=120000
+          systemProp.http.connectionTimeout=120000
+          PROPS
 
-      - name: Generate App Icons & Splash Screen
-        run: npx capacitor-assets generate --android || true
+      - name: Install dependencies & Add Android platform
+        run: |
+          npm install
+          npx cap add android
 
-      - name: Sync Web Assets to Android
+      - name: Copy custom launcher icons & splash screen
+        run: |
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p android/app/src/main/res/$dir
+            cp resources/icon.png android/app/src/main/res/$dir/ic_launcher.png
+            cp resources/icon.png android/app/src/main/res/$dir/ic_launcher_round.png
+            cp resources/icon.png android/app/src/main/res/$dir/ic_launcher_foreground.png
+          done
+          mkdir -p android/app/src/main/res/drawable
+          cp resources/splash.png android/app/src/main/res/drawable/splash.png
+
+      - name: Sync Capacitor
         run: npx cap sync android
 
-      - name: Configure Android Permissions
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i 's/<application/<uses-permission android:name="android.permission.CAMERA" \/>\n    <uses-permission android:name="android.permission.INTERNET" \/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" \/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" \/>\n    <application/' "$MANIFEST"
-          fi
-
-      - name: Build Debug APK
+      - name: Build Debug APK (ulang otomatis jika jaringan gagal)
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          for i in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon --stacktrace && exit 0
+            echo "Build gagal (percobaan $i/3), menunggu 40 detik lalu mengulang..."
+            sleep 40
+          done
+          exit 1
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SiBansos-Petugas-APK
+          name: MaktabahTurats-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
